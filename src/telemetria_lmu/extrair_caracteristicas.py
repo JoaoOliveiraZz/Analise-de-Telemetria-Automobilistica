@@ -105,7 +105,7 @@ def metricas(nativas, alinhada, trecho, limiares):
 
 def validar_config(config, alinhadas):
     if set(alinhadas.volta) != set(config['voltas']) or config['referencia'] not in config['voltas']:
-        raise ValueError('A configuracao requer as quatro voltas do estudo piloto')
+        raise ValueError('A seleção da configuração difere das voltas aprovadas')
     limites = config['trechos']
     if not limites or len({t['id'] for t in limites}) != len(limites):
         raise ValueError('Identificadores de trechos invalidos')
@@ -121,7 +121,8 @@ def validar_config(config, alinhadas):
 
 def gerar(dados, config_path, saida):
     config = json.loads(config_path.read_text(encoding='utf-8'))
-    alinhadas = grade_comum(pd.read_parquet(dados / 'voltas_alinhadas.parquet'))
+    alinhadas = grade_comum(pd.read_parquet(dados / 'voltas_alinhadas.parquet'),
+                           config['trechos'][0]['inicio_m'], config['trechos'][-1]['fim_m'])
     nativas = pd.read_parquet(dados / 'amostras_nativas.parquet')
     resumo = pd.read_csv(dados / 'resumo_voltas.csv')
     aptas = resumo.loc[resumo.apta_para_analise]

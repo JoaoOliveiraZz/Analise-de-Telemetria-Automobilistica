@@ -22,6 +22,8 @@ class Session:
     features: pd.DataFrame
     summary: pd.DataFrame
     config: dict
+    quality: pd.DataFrame | None = None
+    source_name: str = ''
 
     @property
     def reference(self):
@@ -63,7 +65,8 @@ def load_session(base, tables, config_path):
     for name, digest in manifest['sha256'].items():
         if hashlib.sha256((base / name).read_bytes()).hexdigest() != digest:
             raise DataContractError(f'A tabela de características pertence a outra versão da base: {name}')
-    aligned = grade_comum(pd.read_parquet(base / 'voltas_alinhadas.parquet'))
+    aligned = grade_comum(pd.read_parquet(base / 'voltas_alinhadas.parquet'),
+                         config['trechos'][0]['inicio_m'], config['trechos'][-1]['fim_m'])
     native = pd.read_parquet(base / 'amostras_nativas.parquet')
     features = pd.read_parquet(tables / 'caracteristicas_por_trecho.parquet')
     summary = pd.read_csv(base / 'resumo_voltas.csv')
@@ -100,7 +103,7 @@ def load_session(base, tables, config_path):
         raise DataContractError('Trechos fora do suporte comum.')
     if any(a['fim_m'] != b['inicio_m'] for a, b in zip(limits, limits[1:])):
         raise DataContractError('Lacuna ou sobreposição entre trechos.')
-    return Session(aligned, native, features, approved, config)
+    return Session(aligned, native, features, approved, config, quality=summary)
 
 
 def delta_curve(session, lap, segment=None, local=False):

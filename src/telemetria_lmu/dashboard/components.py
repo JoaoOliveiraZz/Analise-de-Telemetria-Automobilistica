@@ -26,19 +26,25 @@ def close_session_selector():
     st.session_state['session_selector_open'] = False
 
 
+def reset_analysis():
+    for key in ['active_session','pending_upload','pipeline_error','pipeline_details',
+                'target_lap','segment','visible_laps','all_laps_detail','delta_origin']:
+        st.session_state.pop(key, None)
+
+
 @st.dialog('Selecionar sessões', width='medium', on_dismiss=close_session_selector)
 def session_selector():
     st.write('Arraste suas sessões para a área abaixo ou clique em Upload para abrir o explorador de arquivos.')
-    st.caption('Selecione um ou mais arquivos DuckDB. Nesta etapa, eles serão apenas listados.')
+    st.caption('Selecione um arquivo DuckDB. Ao concluir, a sessão será processada para preencher a dashboard.')
     if st.session_state.get('selected_sessions'):
         st.caption('Uma nova seleção substituirá a lista atual somente ao concluir.')
-    files = st.file_uploader('Arquivos de telemetria', type=['duckdb'], accept_multiple_files=True,
+    upload = st.file_uploader('Arquivo de telemetria', type=['duckdb'], accept_multiple_files=False,
                              key='session_files', max_upload_size=1024,
-                             help='Até 1 GB por arquivo. Os arquivos permanecem apenas na memória desta sessão do navegador.')
-    if files:
-        st.caption(f'{len(files)} arquivo(s) pronto(s) para seleção.')
-    if st.button('Concluir seleção', type='primary', disabled=not files, key='confirm_sessions'):
-        st.session_state['selected_sessions'] = list(files)
+                             help='Até 1 GB. Processamento local da sessão selecionada.')
+    if st.button('Concluir seleção', type='primary', disabled=upload is None, key='confirm_sessions'):
+        reset_analysis()
+        st.session_state['selected_sessions'] = [upload]
+        st.session_state['pending_upload'] = upload
         close_session_selector()
         st.rerun()
 
@@ -49,9 +55,19 @@ def selected_sessions():
         return
     with st.container(border=True):
         st.subheader('Sessões selecionadas')
-        st.caption(f'{len(files)} arquivo(s) selecionado(s). A análise ainda não foi iniciada.')
+        session = st.session_state.get('active_session')
+        if session is not None:
+            total = len(session.quality) if session.quality is not None else len(session.laps)
+            st.caption(f'{len(session.laps)} volta(s) aprovada(s) de {total}. Referência: volta {session.reference}, escolhida pelo menor tempo oficial.')
+        elif st.session_state.get('pipeline_error'):
+            st.caption('O processamento deste arquivo não foi concluído. Selecione outra sessão para tentar novamente.')
         st.dataframe([{'Arquivo':f.name,'Tamanho':file_size(f.size)} for f in files],
                      hide_index=True,width='stretch')
+        if session is not None and session.quality is not None:
+            with st.expander('Qualidade das voltas e motivos de exclusão'):
+                quality = session.quality.reindex(columns=['volta','tempo_oficial_s','apta_para_analise','motivo_exclusao']).copy()
+                quality.columns = ['Volta','Tempo oficial (s)','Aprovada','Motivo da exclusão']
+                st.dataframe(quality, hide_index=True, width='stretch')
 
 
 def empty_chart(title, message):
@@ -76,6 +92,7 @@ def sidebar(session=None):
                 st.text(f.name)
             if st.button('Limpar seleção', key='clear_sessions', width='stretch'):
                 st.session_state['selected_sessions'] = []
+                reset_analysis()
                 st.rerun()
         st.divider()
         st.caption('COMPARAÇÃO DE DESEMPENHO')
@@ -84,14 +101,15 @@ def sidebar(session=None):
             st.selectbox('Trecho em detalhe', [], placeholder='Nenhum trecho disponível', disabled=True, key='empty_segment')
             st.multiselect('Voltas no panorama', [], placeholder='Nenhuma volta disponível', disabled=True, key='empty_visible')
             return None, None, []
-        options = [v for v in session.laps if v != session.reference]
-        target = st.selectbox('Volta em análise', options, index=options.index(12) if 12 in options else 0,
+        options = [v for v in session.laps if v != session.reference] or [session.reference]
+        target = st.selectbox('Volta em análise', options, index=0,
                               format_func=lambda v:f'Volta {v}', key='target_lap')
         st.caption(f'Referência fixa: volta {session.reference} · menor tempo oficial da sessão selecionada.')
         codes = [t['id'] for t in session.config['trechos']]
         segment = st.selectbox('Trecho em detalhe', codes, index=1 if len(codes)>1 else 0,
             format_func=lambda code:f"{code} · {session.segment(code)['inicio_m']:g}–{session.segment(code)['fim_m']:g} m", key='segment')
-        visible = st.multiselect('Voltas no panorama', options, default=options,
+        comparisons = [v for v in session.laps if v != session.reference]
+        visible = st.multiselect('Voltas no panorama', comparisons, default=comparisons,
                                  format_func=lambda v:f'Volta {v}', key='visible_laps')
         st.divider()
         # st.caption('SESSÃO VALIDADA')
@@ -106,7 +124,7 @@ def header(session=None, target=None):
     st.title('Análise de desempenho')
     if session is None:
         files = st.session_state.get('selected_sessions', [])
-        st.caption('As sessões selecionadas aguardam análise.' if files else 'Selecione suas sessões no menu lateral para começar.')
+        st.caption('Nenhuma análise disponível para a sessão selecionada.' if files else 'Selecione sua sessão no menu lateral para começar.')
         for col, label in zip(st.columns(4), ['Tempo analisado','Delta total','Maior perda local','Maior ganho local']):
             col.metric(label, '—')
         return
@@ -116,10 +134,11 @@ def header(session=None, target=None):
     gain = f.loc[f.delta_trecho_s.idxmin()]
     a,b,c,d = st.columns(4)
     a.metric('Tempo analisado', lap_time(f.tempo_trecho_s.sum()),
-             help='Tempo entre 5 e 3.500 m. O tempo oficial da volta inteira aparece em Dados e método.')
+             help=f"Tempo entre {session.config['trechos'][0]['inicio_m']:g} e {session.config['trechos'][-1]['fim_m']:g} m, no suporte comum da sessão.")
     b.metric('Delta total', number(f.delta_trecho_s.sum(), signed=True)+' s',
              help='Positivo: mais tempo que a referência. Negativo: menos tempo.')
-    c.metric('Maior perda local', loss.trecho, number(loss.delta_trecho_s,signed=True)+' s', delta_color='off')
+    c.metric('Maior perda local', loss.trecho if loss.delta_trecho_s>0 else 'Sem perda',
+             number(loss.delta_trecho_s,signed=True)+' s' if loss.delta_trecho_s>0 else 'Sem diferença positiva', delta_color='off')
     d.metric('Maior ganho local', gain.trecho if gain.delta_trecho_s<0 else 'Sem ganho',
              number(gain.delta_trecho_s,signed=True)+' s' if gain.delta_trecho_s<0 else 'Todos os trechos com perda', delta_color='off')
 
@@ -130,7 +149,8 @@ def overview(session=None, target=None, visible=None):
         empty_chart('Como a diferença se acumula ao longo da volta', 'O delta acumulado será exibido após a análise das sessões.')
         return
     if not visible:
-        st.info('Selecione ao menos uma volta em “Voltas no panorama” para visualizar os gráficos gerais.')
+        st.info('Apenas uma volta foi aprovada. Consulte seus sinais em Comparar trecho; deltas comparativos exigem duas voltas.'
+                if len(session.laps)==1 else 'Selecione ao menos uma volta em “Voltas no panorama” para visualizar os gráficos gerais.')
         return
     with st.container(border=True):
         st.subheader('Onde cada volta ganha ou perde tempo')
@@ -154,7 +174,7 @@ def segment_detail(session=None, target=None, segment=None):
     if session is None:
         st.subheader('Comparação por trecho')
         st.toggle('Mostrar todas as voltas', disabled=True, key='empty_all_laps')
-        st.radio('Origem do delta', ['Início do trecho','Início comum aos 5 m'], horizontal=True,
+        st.radio('Origem do delta', ['Início do trecho','Início do intervalo comum'], horizontal=True,
                  disabled=True,key='empty_delta_origin')
         empty_chart('Velocidade e comandos ao longo do trecho', 'Velocidade, acelerador e freio serão exibidos após a análise das sessões.')
         empty_chart('Velocidades de entrada e saída', 'As velocidades comparativas serão exibidas após a análise das sessões.')
@@ -176,17 +196,17 @@ def segment_detail(session=None, target=None, segment=None):
     d.metric('Acelerador ≥99%', number(f.tempo_acelerador_maximo_s,2)+' s')
     left,right = st.columns([1,2])
     with left:
-        all_laps = st.toggle('Mostrar as quatro voltas', value=False, key='all_laps_detail')
+        all_laps = st.toggle('Mostrar todas as voltas', value=False, key='all_laps_detail')
     with right:
-        mode = st.radio('Origem do delta', ['Início do trecho', 'Início comum aos 5 m'],
+        mode = st.radio('Origem do delta', ['Início do trecho', 'Início do intervalo comum'],
                         horizontal=True, key='delta_origin')
-    laps = session.laps if all_laps else [target, session.reference]
+    laps = session.laps if all_laps else list(dict.fromkeys([target, session.reference]))
     local = mode == 'Início do trecho'
     with st.container(border=True):
         st.subheader('Velocidade e comandos ao longo do trecho')
         st.caption('Passe o cursor para consultar valores. Pedais usam amostras nativas em degraus; arraste para ampliar e dê duplo clique para restaurar.')
         chart(charts.telemetry(session, laps, segment, local), 'telemetry_detail')
-        origin = f"{segment['inicio_m']:g} m" if local else '5 m'
+        origin = f"{segment['inicio_m']:g} m" if local else f"{session.config['trechos'][0]['inicio_m']:g} m"
         st.caption(f'Delta zerado aos {origin}. A diferença total deste trecho é {number(f.delta_trecho_s,signed=True)} s, independentemente da origem escolhida.')
     with st.container(border=True):
         st.subheader('Velocidades de entrada e saída')
@@ -209,17 +229,17 @@ def segment_detail(session=None, target=None, segment=None):
 
 def sources(session, paths):
     st.subheader('Dados que sustentam esta análise')
-    st.write('As quatro voltas passaram pelo filtro de voltas completas, tempo oficial positivo e ausência de interrupções detectadas. Os nove trechos cobrem o mesmo intervalo em todas elas. A interface lê as bases preparadas e confere sua compatibilidade com o manifesto da extração.')
+    st.write(f'As {len(session.laps)} voltas selecionadas passaram pelo filtro de voltas completas, tempo oficial positivo e ausência de interrupções detectadas. Os trechos cobrem o mesmo intervalo em todas elas.')
     summary = session.summary[['volta','tempo_oficial_s']].rename(columns={'volta':'Volta','tempo_oficial_s':'Tempo oficial (s)'}).copy()
     summary['Tempo analisado (s)'] = summary.Volta.map(session.features.groupby('volta').tempo_trecho_s.sum())
     st.dataframe(summary,hide_index=True,width='stretch')
     st.subheader('Como interpretar os gráficos')
     st.markdown('''- **Delta local:** tempo do trecho menos o tempo da volta de referência no mesmo trecho.
-- **Delta acumulado:** diferença desde os 5 m; cresce na perda e diminui na recuperação.
+- **Delta acumulado:** diferença desde o início do intervalo comum; cresce na perda e diminui na recuperação.
 - **Pedais:** amostras nativas de 50 Hz; durações calculadas por retenção do valor anterior e recorte nas bordas.
 - **Velocidade:** sinal nativo; valores nos limites interpolados. A grade de 5 m não aumenta a resolução física da distância de 10 Hz.
 - **Cores das linhas:** identificam as voltas. As cores azul e vermelho do mapa identificam ganho e perda.''')
-    st.info('A fase comum de parte dos canais continua sendo uma hipótese. A região de 720–755 m requer cautela. Quatro voltas de uma sessão permitem descrição dos dados, sem comprovar causalidade ou generalização.')
+    st.info('A fase comum de parte dos canais continua sendo uma hipótese. A análise descreve esta sessão, sem comprovar causalidade ou generalização. Ressalvas específicas são indicadas nos trechos correspondentes.')
     with st.expander('Fontes locais e versão do método'):
         for label,path in zip(['Bases de sinais','Características por trecho','Configuração dos limites'],paths):
             st.text(f'{label}: {path}')

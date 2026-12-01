@@ -4,7 +4,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from .data import delta_curve, native_signal
-from .theme import COLORS, MUTED, PANEL, TEXT
+from .theme import lap_color, MUTED, PANEL, TEXT
 
 
 def style(fig, height):
@@ -56,13 +56,14 @@ def accumulated(session, laps, focus):
     for lap in laps:
         d = delta_curve(session, lap)
         fig.add_trace(go.Scatter(x=d.distancia_m.tolist(), y=d.delta_s.tolist(), name=f'Volta {lap}',
-            mode='lines', line={'color': COLORS[lap], 'width': 3 if lap==focus else 2},
+            mode='lines', line={'color': lap_color(session,lap), 'width': 3 if lap==focus else 2},
             hovertemplate='%{y:+.3f} s<extra>%{fullData.name}</extra>'))
     fig.add_hline(y=0, line_color='#73849d', line_width=1)
     for t in session.config['trechos']:
         fig.add_vline(x=t['inicio_m'], line_color='#344155', line_width=1, line_dash='dot')
     style(fig, 350)
-    fig.update_xaxes(title_text='Distância ao longo da volta (m)', range=[5,3500])
+    fig.update_xaxes(title_text='Distância ao longo da volta (m)',
+                     range=[session.config['trechos'][0]['inicio_m'],session.config['trechos'][-1]['fim_m']])
     fig.update_yaxes(title_text='Delta acumulado (s)')
     return fig
 
@@ -76,12 +77,12 @@ def telemetry(session, laps, segment, local):
             s = native_signal(session, lap, field, start, end)
             fig.add_trace(go.Scatter(x=s.distancia_m.tolist(), y=s.valor.tolist(),
                 name=f'Volta {lap}', legendgroup=str(lap), showlegend=row==1, mode='lines',
-                line={'color':COLORS[lap], 'width':2, 'shape':'linear' if row==1 else 'hv'},
+                line={'color':lap_color(session,lap), 'width':2, 'shape':'linear' if row==1 else 'hv'},
                 hovertemplate=f'%{{y:.1f}} {unit}<extra>Volta {lap}</extra>'), row=row,col=1)
         delta = delta_curve(session, lap, segment, local)
         fig.add_trace(go.Scatter(x=delta.distancia_m.tolist(), y=delta.delta_s.tolist(),
             name=f'Volta {lap}', legendgroup=str(lap), showlegend=False, mode='lines',
-            line={'color':COLORS[lap], 'width':2}, hovertemplate='%{y:+.3f} s<extra>%{fullData.name}</extra>'),row=4,col=1)
+            line={'color':lap_color(session,lap), 'width':2}, hovertemplate='%{y:+.3f} s<extra>%{fullData.name}</extra>'),row=4,col=1)
     for region in session.config['regioes_cautela']:
         if start < region['fim_m'] and end > region['inicio_m']:
             fig.add_vrect(x0=max(start,region['inicio_m']), x1=min(end,region['fim_m']),
@@ -105,7 +106,7 @@ def speeds(session, laps, segment):
         f = session.features.loc[(session.features.volta==lap)&(session.features.trecho==segment['id'])].iloc[0]
         values = [float(f[c]) for c in ['velocidade_entrada_kmh','velocidade_minima_kmh','velocidade_saida_kmh']]
         fig.add_trace(go.Bar(x=['Entrada','Mínima','Saída'], y=values, name=f'Volta {lap}',
-            marker_color=COLORS[lap], text=[f'{v:.1f}'.replace('.',',') for v in values], textposition='outside',
+            marker_color=lap_color(session,lap), text=[f'{v:.1f}'.replace('.',',') for v in values], textposition='outside',
             cliponaxis=False, hovertemplate='%{x}: %{y:.1f} km/h<extra>%{fullData.name}</extra>'))
     style(fig, 340)
     fig.update_layout(barmode='group', margin={'l':75,'r':25,'t':55,'b':35})

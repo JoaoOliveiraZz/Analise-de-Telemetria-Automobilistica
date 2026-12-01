@@ -1,7 +1,16 @@
 """Identidade visual compartilhada pelo painel e pelos gráficos."""
 import streamlit as st
 
-COLORS = {8: '#38bdf8', 11: '#c4a4ff', 12: '#34d399', 13: '#fbbf24'}
+PALETTE = ['#38bdf8','#c4a4ff','#34d399','#fb7185','#22d3ee','#f472b6','#a3e635','#f97316']
+
+
+def lap_color(session, lap):
+    if lap == session.reference:
+        return '#fbbf24'
+    others = [v for v in session.laps if v != session.reference]
+    return PALETTE[others.index(lap) % len(PALETTE)]
+
+
 BACKGROUND = '#0b1120'
 PANEL = '#111b2e'
 TEXT = '#e8eef8'

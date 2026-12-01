@@ -13,7 +13,7 @@ CAMPOS = [('velocidade', 'Velocidade (km/h)'), ('acelerador', 'Acelerador (%)'),
           ('freio', 'Freio (%)')]
 
 
-def grade_comum(alinhadas):
+def grade_comum(alinhadas, inicio=None, fim=None):
     """Mesmo suporte para todos os pares, sem extrapolar extremidades."""
     grades = []
     for _, d in alinhadas.groupby('volta'):
@@ -27,6 +27,10 @@ def grade_comum(alinhadas):
     if not grades:
         raise ValueError('Não há voltas para comparar')
     comum = sorted(set.intersection(*grades))
+    if inicio is not None:
+        comum = [d for d in comum if d >= inicio]
+    if fim is not None:
+        comum = [d for d in comum if d <= fim]
     if len(comum) < 2 or not np.allclose(np.diff(comum), np.diff(comum)[0], rtol=0, atol=1e-8):
         raise ValueError('Grade comum insuficiente ou descontínua')
     return alinhadas.loc[alinhadas.distancia_m.isin(comum)].copy()

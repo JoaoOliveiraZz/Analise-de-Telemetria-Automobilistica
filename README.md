@@ -52,11 +52,13 @@ O repositório versiona código e documentação. As gravações, os Parquets, o
 
 ## Interface exploratória
 
-O protótipo usa Streamlit e Plotly. Nesta etapa de adaptação para múltiplas sessões, a aplicação inicia com indicadores, filtros e áreas de gráficos vazios. O painel é local, sem envio das bases a um serviço externo.
+O protótipo usa Streamlit e Plotly. A aplicação inicia com indicadores, filtros e áreas de gráficos vazios. O painel processa uma sessão por vez, localmente, sem envio das bases a um serviço externo.
 
-Clique em **Selecionar sessões** no menu lateral para abrir o modal. Arraste arquivos `.duckdb` ou use **Upload** para abrir o explorador. É possível selecionar múltiplos arquivos, até 1 GB por arquivo. **Concluir seleção** fecha o modal e apresenta nomes e tamanhos; uma nova seleção substitui a anterior ao confirmar. Fechar o modal sem concluir preserva a lista já confirmada. **Limpar seleção** remove a lista.
+Clique em **Selecionar sessões** no menu lateral para abrir o modal. Arraste um arquivo `.duckdb` ou use **Upload** para abrir o explorador (até 1 GB). **Concluir seleção** inicia preparação, seleção das voltas, validação espacial e extração de características. O andamento aparece na tela e, ao concluir, os gráficos são preenchidos. Uma nova seleção substitui a anterior ao confirmar. Fechar o modal sem concluir preserva a análise atual. **Limpar seleção** remove o arquivo e os resultados da interface.
 
-Os arquivos ficam somente na memória da sessão do navegador, sem gravação permanente, leitura do banco ou processamento. A seleção persiste nas interações da sessão, mas não é um histórico salvo. Os gráficos permanecem vazios mesmo após selecionar arquivos. A ligação com o pipeline será implementada na próxima etapa.
+O coordenador existente `executar_pipeline.py` é reutilizado pela interface. O DuckDB e suas saídas ficam em uma pasta temporária, descartada depois da leitura; o resultado é mantido na memória da sessão do navegador, sem histórico permanente. Filtrar voltas e trechos reutiliza esse resultado, sem executar o pipeline novamente. A interface gera as figuras interativas diretamente, dispensando a exportação de PNGs durante o upload.
+
+Os critérios de qualidade permanecem os mesmos. As voltas aprovadas e os motivos de exclusão podem ser consultados na interface. A referência é a volta aprovada de menor tempo oficial (empate resolvido pelo número da volta). Com uma única volta aprovada, seus sinais continuam disponíveis e o panorama informa a ausência de comparação. Arquivos inválidos ou sem voltas aprovadas deixam os gráficos vazios, com diagnóstico, sem manter dados de outra sessão.
 
 Na raiz do repositório, com o ambiente virtual ativo:
 
@@ -73,10 +75,16 @@ Neste workspace, que possui o ambiente virtual na pasta acima do repositório, t
 
 O navegador abre em `http://127.0.0.1:8501`. Use `--sem-abrir` para iniciar somente o servidor e Ctrl+C no terminal para encerrá-lo. `--porta` permite escolher outra porta. O servidor escuta apenas no computador local.
 
-A aplicação não carrega automaticamente a coleta anterior nem usa os caminhos de bases processadas para preencher o painel inicial. As funções de leitura, cálculo e comparação já existentes foram preservadas para ligação posterior ao pipeline; a referência fixa da coleta anterior não é aplicada aos arquivos selecionados.
+A aplicação não carrega automaticamente a coleta anterior nem usa os caminhos de bases processadas para preencher o painel inicial. O modelo `config/trechos_bahrain_outer_sessoes_v1.json` preserva os nove trechos de Bahrain, com voltas e referência resolvidas a cada execução. Somente as bordas externas são recortadas ao suporte comum disponível, sem extrapolação. Sessões que não cobrem as nove regiões são recusadas com diagnóstico. A ressalva de 720–755 m só é aplicada quando o hash do banco corresponde à coleta em que foi investigada. A configuração histórica `trechos_bahrain_outer_v1.json` permanece preservada.
 
-`dashboard/data.py` concentra leitura e cálculo; `charts.py`, as figuras Plotly; `components.py`, as seções, os filtros, o modal e a seleção em memória; `theme.py` e `.streamlit/config.toml`, a aparência. O arquivo principal apenas coordena essas partes.
+`executar_pipeline.py` coordena o processamento, mantém a execução por terminal e expõe funções para a interface. `dashboard/data.py` concentra leitura e cálculo; `charts.py`, as figuras Plotly; `components.py`, as seções, os filtros e o modal; `theme.py` e `.streamlit/config.toml`, a aparência. `app.py` mantém o resultado e executa somente os uploads pendentes.
 
-Os componentes comparativos existentes mantêm a alternância da origem do delta e os indicadores metodológicos da coleta original. Eles não são preenchidos nesta etapa de seleção.
+Os componentes comparativos aceitam números variáveis de voltas, cores dinâmicas e alternância entre delta local e acumulado. A origem do acumulado é o início comum resolvido na execução, e não um ponto presumido.
 
-Execute `python -m unittest discover -s tests` para verificar o método, a extração e a interface. Os testes cobrem a abertura vazia, seleção de múltiplos arquivos, persistência e limpeza, sem processamento. A cobertura dos componentes comparativos utiliza uma sessão sintética exclusiva dos testes; não depende da gravação local.
+Execute `python -m unittest discover -s tests` para verificar o método, a extração e a interface. Os testes cobrem upload, preenchimento da dashboard, filtros sem reprocessamento, limpeza, falhas e sessão com uma volta. Os testes de integração com o banco original e uma cópia renumerada são executados quando a coleta original está disponível em `data/raw/`; em outros checkouts são ignorados. As demais verificações utilizam dados sintéticos exclusivos dos testes.
+
+Para usar a seleção automática de voltas e referência também pelo terminal:
+
+```powershell
+python executar_pipeline.py data/raw/sessao.duckdb --trechos config/trechos_bahrain_outer_sessoes_v1.json --selecao-automatica
+```
