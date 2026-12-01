@@ -18,11 +18,72 @@ def chart(fig, key):
     st.plotly_chart(fig, width='stretch', theme=None, config=PLOT_CONFIG, key=key)
 
 
-def sidebar(session):
+def file_size(size):
+    return f'{size / (1024 ** 2):.1f} MB'.replace('.', ',') if size >= 1024 ** 2 else f'{size / 1024:.1f} KB'.replace('.', ',')
+
+
+def close_session_selector():
+    st.session_state['session_selector_open'] = False
+
+
+@st.dialog('Selecionar sessões', width='medium', on_dismiss=close_session_selector)
+def session_selector():
+    st.write('Arraste suas sessões para a área abaixo ou clique em Upload para abrir o explorador de arquivos.')
+    st.caption('Selecione um ou mais arquivos DuckDB. Nesta etapa, eles serão apenas listados.')
+    if st.session_state.get('selected_sessions'):
+        st.caption('Uma nova seleção substituirá a lista atual somente ao concluir.')
+    files = st.file_uploader('Arquivos de telemetria', type=['duckdb'], accept_multiple_files=True,
+                             key='session_files', max_upload_size=1024,
+                             help='Até 1 GB por arquivo. Os arquivos permanecem apenas na memória desta sessão do navegador.')
+    if files:
+        st.caption(f'{len(files)} arquivo(s) pronto(s) para seleção.')
+    if st.button('Concluir seleção', type='primary', disabled=not files, key='confirm_sessions'):
+        st.session_state['selected_sessions'] = list(files)
+        close_session_selector()
+        st.rerun()
+
+
+def selected_sessions():
+    files = st.session_state.get('selected_sessions', [])
+    if not files:
+        return
+    with st.container(border=True):
+        st.subheader('Sessões selecionadas')
+        st.caption(f'{len(files)} arquivo(s) selecionado(s). A análise ainda não foi iniciada.')
+        st.dataframe([{'Arquivo':f.name,'Tamanho':file_size(f.size)} for f in files],
+                     hide_index=True,width='stretch')
+
+
+def empty_chart(title, message):
+    with st.container(border=True):
+        st.subheader(title)
+        st.caption(message)
+        st.markdown('<div class="empty-chart">Nenhuma análise disponível</div>', unsafe_allow_html=True)
+
+
+def sidebar(session=None):
     with st.sidebar:
-        st.markdown('<div class="sidebar-brand">LMU<span> / </span>TELEMETRIA</div>'
+        st.markdown('<div class="sidebar-brand">Análise de Telemetria</div>'
                     '<div class="session-chip">Bahrain Outer Circuit · Estudo piloto</div>', unsafe_allow_html=True)
+        if st.button('Selecionar sessões', type='primary', width='stretch', key='select_sessions'):
+            st.session_state['session_selector_open'] = True
+        if st.session_state.get('session_selector_open', False):
+            session_selector()
+        files = st.session_state.get('selected_sessions', [])
+        st.caption(f'{len(files)} arquivo(s) selecionado(s)' if files else 'Nenhuma sessão selecionada')
+        if files:
+            for f in files:
+                st.text(f.name)
+            if st.button('Limpar seleção', key='clear_sessions', width='stretch'):
+                st.session_state['selected_sessions'] = []
+                st.rerun()
+        st.divider()
         st.caption('COMPARAÇÃO DE DESEMPENHO')
+        if session is None:
+            st.selectbox('Volta em análise', [], placeholder='Nenhuma volta disponível', disabled=True, key='empty_target')
+            st.selectbox('Trecho em detalhe', [], placeholder='Nenhum trecho disponível', disabled=True, key='empty_segment')
+            st.multiselect('Voltas no panorama', [], placeholder='Nenhuma volta disponível', disabled=True, key='empty_visible')
+            return None, None, []
         options = [v for v in session.laps if v != session.reference]
         target = st.selectbox('Volta em análise', options, index=options.index(12) if 12 in options else 0,
                               format_func=lambda v:f'Volta {v}', key='target_lap')
@@ -33,18 +94,22 @@ def sidebar(session):
         visible = st.multiselect('Voltas no panorama', options, default=options,
                                  format_func=lambda v:f'Volta {v}', key='visible_laps')
         st.divider()
-        st.caption('SESSÃO VALIDADA')
-        st.write(f'**{len(session.laps)} voltas** completas e sem interrupções')
-        st.write(f"**{len(codes)} trechos** · 5–3.500 m")
-        st.caption('Azul no mapa = menos tempo.\n\nVermelho = mais tempo que a referência.')
-        st.divider()
-        st.caption('Análise descritiva de uma sessão. As diferenças observadas não demonstram causalidade.')
+        # st.caption('SESSÃO VALIDADA')
+        # st.write(f'**{len(session.laps)} voltas** completas e sem interrupções')
+        # st.write(f"**{len(codes)} trechos** · 5–3.500 m")
+        # # st.caption('Azul no mapa = menos tempo.\n\nVermelho = mais tempo que a referência.')
     return target, session.segment(segment), visible
 
 
-def header(session, target):
+def header(session=None, target=None):
     st.markdown('<div class="eyebrow">BAHRAIN OUTER CIRCUIT / ANÁLISE EXPLORATÓRIA</div>', unsafe_allow_html=True)
     st.title('Análise de desempenho')
+    if session is None:
+        files = st.session_state.get('selected_sessions', [])
+        st.caption('As sessões selecionadas aguardam análise.' if files else 'Selecione suas sessões no menu lateral para começar.')
+        for col, label in zip(st.columns(4), ['Tempo analisado','Delta total','Maior perda local','Maior ganho local']):
+            col.metric(label, '—')
+        return
     st.caption(f'Volta {target} em relação à volta {session.reference} · descubra onde o tempo foi ganho ou perdido.')
     f = session.rows(target)
     loss = f.loc[f.delta_trecho_s.idxmax()]
@@ -59,7 +124,11 @@ def header(session, target):
              number(gain.delta_trecho_s,signed=True)+' s' if gain.delta_trecho_s<0 else 'Todos os trechos com perda', delta_color='off')
 
 
-def overview(session, target, visible):
+def overview(session=None, target=None, visible=None):
+    if session is None:
+        empty_chart('Onde cada volta ganha ou perde tempo', 'O mapa de deltas por trecho será exibido após a análise das sessões.')
+        empty_chart('Como a diferença se acumula ao longo da volta', 'O delta acumulado será exibido após a análise das sessões.')
+        return
     if not visible:
         st.info('Selecione ao menos uma volta em “Voltas no panorama” para visualizar os gráficos gerais.')
         return
@@ -67,10 +136,10 @@ def overview(session, target, visible):
         st.subheader('Onde cada volta ganha ou perde tempo')
         st.caption('Diferença local em segundos · azul indica ganho, vermelho indica perda · escala simétrica e fixa para a sessão.')
         chart(charts.heatmap(session, visible), 'segment_heatmap')
-        st.caption('T02 inclui a região de 720–755 m com interpretação cautelosa. Consulte Comparar trecho para investigar os sinais.')
+        # st.caption('T02 inclui a região de 720–755 m com interpretação cautelosa. Consulte Comparar trecho para investigar os sinais.')
     with st.container(border=True):
         st.subheader('Como a diferença se acumula ao longo da volta')
-        st.caption('Todas as curvas começam em zero aos 5 m. Subida indica perda local; descida indica recuperação.')
+        # st.caption('Todas as curvas começam em zero aos 5 m. Subida indica perda local; descida indica recuperação.')
         chart(charts.accumulated(session, visible, target), 'accumulated_delta')
     f = session.rows(target)
     loss = f.loc[f.delta_trecho_s.idxmax()]
@@ -81,7 +150,15 @@ def overview(session, target, visible):
     st.caption('Diferenças de poucos milésimos representam proximidade numérica; não foi estimada uma margem de incerteza física.')
 
 
-def segment_detail(session, target, segment):
+def segment_detail(session=None, target=None, segment=None):
+    if session is None:
+        st.subheader('Comparação por trecho')
+        st.toggle('Mostrar todas as voltas', disabled=True, key='empty_all_laps')
+        st.radio('Origem do delta', ['Início do trecho','Início comum aos 5 m'], horizontal=True,
+                 disabled=True,key='empty_delta_origin')
+        empty_chart('Velocidade e comandos ao longo do trecho', 'Velocidade, acelerador e freio serão exibidos após a análise das sessões.')
+        empty_chart('Velocidades de entrada e saída', 'As velocidades comparativas serão exibidas após a análise das sessões.')
+        return
     code = segment['id']
     st.subheader(f"{code} · {segment['inicio_m']:g}–{segment['fim_m']:g} m")
     names = {'T01':'Início e aproximação','T02':'Frenagem e saída 1','T03':'Ligação 1',

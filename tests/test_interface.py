@@ -105,7 +105,19 @@ class InterfaceUITest(unittest.TestCase):
     def test_filtros_e_estado_vazio_sem_erros(self):
         from streamlit.testing.v1 import AppTest
         with fixture() as root, patch.dict(os.environ,{'LMU_BASES':str(root),'LMU_TABELAS':str(root),'LMU_CONFIG':str(root/'config.json')}):
-            app = AppTest.from_file(str(ROOT/'app.py'),default_timeout=30).run()
+            # Componentes comparativos preservados para a futura ligação ao pipeline.
+            script = '''
+import os
+from pathlib import Path
+from telemetria_lmu.dashboard.data import load_session
+from telemetria_lmu.dashboard.components import sidebar, header, overview, segment_detail
+s = load_session(Path(os.environ['LMU_BASES']), Path(os.environ['LMU_TABELAS']), Path(os.environ['LMU_CONFIG']))
+target, segment, visible = sidebar(s)
+header(s, target)
+overview(s, target, visible)
+segment_detail(s, target, segment)
+'''
+            app = AppTest.from_string(script,default_timeout=30).run()
             self.assertFalse(app.exception)
             app.selectbox(key='target_lap').set_value(8).run()
             self.assertFalse(app.exception)
@@ -117,6 +129,41 @@ class InterfaceUITest(unittest.TestCase):
             app.multiselect(key='visible_laps').set_value([]).run()
             self.assertFalse(app.exception)
             self.assertTrue(any('Selecione ao menos' in el.value for el in app.info))
+
+    def test_aplicacao_inicia_vazia_sem_carregar_bases_antigas(self):
+        from streamlit.testing.v1 import AppTest
+        with patch('telemetria_lmu.dashboard.data.load_session',side_effect=AssertionError('Não deve ler dados')):
+            app = AppTest.from_file(str(ROOT/'app.py'),default_timeout=30).run()
+            self.assertFalse(app.exception)
+            self.assertEqual([m.value for m in app.metric],['—']*4)
+            self.assertTrue(all(widget.disabled for widget in app.selectbox))
+            self.assertTrue(app.multiselect[0].disabled)
+            self.assertEqual(len(app.get('plotly_chart')),0)
+            self.assertFalse(app.dataframe)
+
+    def test_modal_seleciona_lista_e_limpa_multiplas_sessoes_sem_processar(self):
+        from streamlit.testing.v1 import AppTest
+        with patch('telemetria_lmu.dashboard.data.load_session',side_effect=AssertionError('Não deve processar')):
+            app = AppTest.from_file(str(ROOT/'app.py'),default_timeout=30).run()
+            app.button(key='select_sessions').click().run()
+            self.assertFalse(app.exception)
+            self.assertTrue(app.file_uploader[0].accept_multiple_files)
+            self.assertTrue(app.button(key='confirm_sessions').disabled)
+            files = [(f'sessao_{i}.duckdb',f'arquivo de teste {i}'.encode(),'application/octet-stream') for i in [1,2,3]]
+            app.file_uploader(key='session_files').set_value(files).run()
+            self.assertFalse(app.exception)
+            app.button(key='confirm_sessions').click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[0].value['Arquivo'].tolist(),[f[0] for f in files])
+            self.assertEqual(len(app.session_state['selected_sessions']),3)
+            self.assertEqual([m.value for m in app.metric],['—']*4)
+            self.assertEqual(len(app.get('plotly_chart')),0)
+            app.run()
+            self.assertEqual(len(app.session_state['selected_sessions']),3)
+            app.button(key='clear_sessions').click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.dataframe)
+            self.assertEqual(app.session_state['selected_sessions'],[])
 
 
 if __name__ == '__main__':

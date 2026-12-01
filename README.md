@@ -52,7 +52,11 @@ O repositório versiona código e documentação. As gravações, os Parquets, o
 
 ## Interface exploratória
 
-O protótipo usa Streamlit e Plotly, com filtros de volta e trecho, mapa de deltas do azul ao vermelho, delta acumulado, comparação dos sinais nativos de velocidade/freio/acelerador, velocidades nos limites e exportação CSV. A referência permanece fixa na volta 13 conforme o método do estudo. O painel é local, sem envio das bases a um serviço externo.
+O protótipo usa Streamlit e Plotly. Nesta etapa de adaptação para múltiplas sessões, a aplicação inicia com indicadores, filtros e áreas de gráficos vazios. O painel é local, sem envio das bases a um serviço externo.
+
+Clique em **Selecionar sessões** no menu lateral para abrir o modal. Arraste arquivos `.duckdb` ou use **Upload** para abrir o explorador. É possível selecionar múltiplos arquivos, até 1 GB por arquivo. **Concluir seleção** fecha o modal e apresenta nomes e tamanhos; uma nova seleção substitui a anterior ao confirmar. Fechar o modal sem concluir preserva a lista já confirmada. **Limpar seleção** remove a lista.
+
+Os arquivos ficam somente na memória da sessão do navegador, sem gravação permanente, leitura do banco ou processamento. A seleção persiste nas interações da sessão, mas não é um histórico salvo. Os gráficos permanecem vazios mesmo após selecionar arquivos. A ligação com o pipeline será implementada na próxima etapa.
 
 Na raiz do repositório, com o ambiente virtual ativo:
 
@@ -69,16 +73,10 @@ Neste workspace, que possui o ambiente virtual na pasta acima do repositório, t
 
 O navegador abre em `http://127.0.0.1:8501`. Use `--sem-abrir` para iniciar somente o servidor e Ctrl+C no terminal para encerrá-lo. `--porta` permite escolher outra porta. O servidor escuta apenas no computador local.
 
-A sessão atual é localizada automaticamente em `../dados_processados_v2` e `data/processed/trechos_bahrain_outer_v1`. Em outro checkout, informe as pastas geradas pelo pipeline, que não são distribuídas pelo Git:
+A aplicação não carrega automaticamente a coleta anterior nem usa os caminhos de bases processadas para preencher o painel inicial. As funções de leitura, cálculo e comparação já existentes foram preservadas para ligação posterior ao pipeline; a referência fixa da coleta anterior não é aplicada aos arquivos selecionados.
 
-```powershell
-python iniciar_interface.py --dados data/processed/EXECUCAO/bases --tabelas data/processed/EXECUCAO/tabelas --config config/trechos_bahrain_outer_v1.json
-```
+`dashboard/data.py` concentra leitura e cálculo; `charts.py`, as figuras Plotly; `components.py`, as seções, os filtros, o modal e a seleção em memória; `theme.py` e `.streamlit/config.toml`, a aparência. O arquivo principal apenas coordena essas partes.
 
-As bases e as tabelas devem pertencer à mesma extração: o carregamento verifica os hashes de entrada do manifesto, a seleção das voltas, os limites, os tempos e os deltas. Não há geração de dados de demonstração na interface. Arquivos ausentes ou incompatíveis produzem uma mensagem de erro, sem misturar saídas antigas.
+Os componentes comparativos existentes mantêm a alternância da origem do delta e os indicadores metodológicos da coleta original. Eles não são preenchidos nesta etapa de seleção.
 
-`dashboard/data.py` concentra leitura e cálculo; `charts.py`, as figuras Plotly; `components.py`, as seções e os filtros; `theme.py` e `.streamlit/config.toml`, a aparência. O arquivo principal apenas coordena essas partes. O cache é invalidado por alteração das fontes.
-
-Na comparação detalhada, a origem do delta pode alternar entre o início do trecho e os 5 m; essa mudança visual não altera sua diferença local. As velocidades de entrada e saída correspondem aos limites operacionais do trecho. A região de 720–755 m é sombreada em T02 e acompanhada da ressalva metodológica.
-
-Execute `python -m unittest discover -s tests` para verificar o método, a extração e a interface. Os testes do painel utilizam uma sessão sintética exclusiva dos testes e AppTest para verificar filtros, alternância de origem, gráficos e estado sem voltas selecionadas; não dependem da gravação local.
+Execute `python -m unittest discover -s tests` para verificar o método, a extração e a interface. Os testes cobrem a abertura vazia, seleção de múltiplos arquivos, persistência e limpeza, sem processamento. A cobertura dos componentes comparativos utiliza uma sessão sintética exclusiva dos testes; não depende da gravação local.

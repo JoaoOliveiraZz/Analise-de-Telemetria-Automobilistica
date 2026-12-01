@@ -31,5 +31,8 @@ def apply_theme():
     .sidebar-brand span { color: #38bdf8; }
     .session-chip { color: #b7c6db; font-size: .82rem; margin: .3rem 0 1.4rem; }
     .stCaption { color: #a7b8cf; }
+    .empty-chart { min-height: 170px; display: flex; align-items: center; justify-content: center;
+      margin-top: .8rem; border: 1px dashed #30415c; border-radius: 10px;
+      background: #111b2e; color: #9caec7; font-size: .9rem; }
     button[data-baseweb="tab"] { font-size: .94rem; }
     </style>''', unsafe_allow_html=True)
